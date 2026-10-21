@@ -1,0 +1,31 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String  @id @default(uuid())
+  email        String  @unique
+  passwordHash String  @map("password_hash")
+  entries      Entry[]
+  @@map("users")
+}
+
+model Entry {
+  id             String   @id @default(uuid())
+  userId         String   @map("user_id")
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title          String
+  username       String
+  passwordCipher String   @map("password_cipher")
+  url            String   @default("")
+  category       String   @default("Personal")
+  favorite       Boolean  @default(false)
+  createdAt      DateTime @default(now()) @map("created_at")
+  @@index([userId, createdAt])
+  @@map("entries")
+}
