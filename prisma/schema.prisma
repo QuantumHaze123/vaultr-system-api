@@ -13,6 +13,8 @@ model User {
   email        String  @unique
   passwordHash String  @map("password_hash")
   entries      Entry[]
+  categories   Category[]
+  notes        Note[]
   @@schema("vaultr")
   @@map("users")
 }
@@ -23,7 +25,8 @@ model Entry {
   user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   title          String
   username       String
-  passwordCipher String   @map("password_cipher")
+  passwordCipher String?  @map("password_cipher")
+  signInMethod   String   @default("password") @map("sign_in_method")
   url            String   @default("")
   category       String   @default("Personal")
   favorite       Boolean  @default(false)
@@ -31,4 +34,28 @@ model Entry {
   @@index([userId, createdAt])
   @@schema("vaultr")
   @@map("entries")
+}
+
+model Category {
+  userId String @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key    String
+  name   String @db.VarChar(40)
+
+  @@id([userId, key])
+  @@schema("vaultr")
+  @@map("categories")
+}
+
+model Note {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content   String
+  updatedAt DateTime @updatedAt @map("updated_at")
+  version   Int      @default(1)
+
+  @@index([userId, updatedAt])
+  @@schema("vaultr")
+  @@map("notes")
 }
