@@ -4,6 +4,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+  schemas  = ["vaultr"]
   url      = env("DATABASE_URL")
 }
 
@@ -12,6 +13,7 @@ model User {
   email        String  @unique
   passwordHash String  @map("password_hash")
   entries      Entry[]
+  @@schema("vaultr")
   @@map("users")
 }
 
@@ -27,5 +29,6 @@ model Entry {
   favorite       Boolean  @default(false)
   createdAt      DateTime @default(now()) @map("created_at")
   @@index([userId, createdAt])
+  @@schema("vaultr")
   @@map("entries")
 }
