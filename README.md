@@ -13,3 +13,18 @@ NestJS handles authentication and encryption. Prisma 6 connects to Supabase Post
 The migration creates an empty vaultr schema with row-level security enabled. Keep this schema outside the Supabase Data API exposed schemas. The backend uses the table owner and enforces user ownership through NestJS. Existing public tables and data are not copied. Use a fresh target or review existing migrations before deployment. Reserve `db:migrate` for isolated development databases with shadow database support.
 
 Development starter only. Do not store real credentials until security hardening and review.
+
+## Backend structure
+
+The application starts in `src/main.ts`. The root module wires up feature modules and the global rate limiter. Controllers handle requests, services implement application rules, and repositories scope Prisma queries to the signed-in user.
+
+| Feature | Routes |
+| --- | --- |
+| Auth | POST /auth/register, /auth/login, /auth/renew |
+| Categories | GET and POST /vault/categories |
+| Vault | GET and POST /vault, PATCH and DELETE /vault/:id |
+| Notes | GET and POST /notes, PATCH and DELETE /notes/:id, POST /notes/:id/unlock |
+
+The users module provides account lookups and password verification internally. Shared services handle encryption and hashing. Keep the existing environment keys when deploying this refactor. No database migration is needed.
+
+Run `npm test` after generating Prisma Client. It builds the backend and checks module wiring, routes, session renewal, credential compatibility and note protection using temporary keys and isolated data. It does not start an HTTP listener.

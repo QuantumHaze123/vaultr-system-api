@@ -1,0 +1,38 @@
+import { Controller, Body, Param, Get, Post, Patch, Delete, UseGuards } from '@nestjs/common';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { SessionClaims } from '../../common/interfaces/session-claims';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
+import { NoteDto, EditNoteDto, NoteVersion, UnlockNoteDto } from './dto/note.dto';
+import { NotesService } from './notes.service';
+@Controller('notes')
+@UseGuards(JwtAuthGuard)
+export class NotesController {
+  constructor(private service: NotesService) {}
+  @Get() list(@CurrentUser() user: SessionClaims) {
+    return this.service.list(user.sub);
+  }
+  @Post() create(@CurrentUser() user: SessionClaims, @Body() input: NoteDto) {
+    return this.service.create(user.sub, input);
+  }
+  @Patch(':id') update(
+    @CurrentUser() user: SessionClaims,
+    @Param('id') id: string,
+    @Body() input: EditNoteDto,
+  ) {
+    return this.service.update(user.sub, id, input);
+  }
+  @Delete(':id') remove(
+    @CurrentUser() user: SessionClaims,
+    @Param('id') id: string,
+    @Body() input: NoteVersion,
+  ) {
+    return this.service.remove(user.sub, id, input);
+  }
+  @Post(':id/unlock') unlock(
+    @CurrentUser() user: SessionClaims,
+    @Param('id') id: string,
+    @Body() input: UnlockNoteDto,
+  ) {
+    return this.service.unlock(user.sub, id, input);
+  }
+}

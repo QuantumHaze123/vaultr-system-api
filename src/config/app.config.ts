@@ -1,0 +1,14 @@
+const secret = process.env.JWT_SECRET;
+const encryptionKey = process.env.ENCRYPTION_KEY;
+if (!secret || secret.length < 32 || !encryptionKey || !/^[0-9a-fA-F]{64}$/.test(encryptionKey))
+  throw new Error(
+    'Set JWT_SECRET (32+ characters) and ENCRYPTION_KEY (64 hex characters) in environment',
+  );
+export const config = {
+  jwtSecret: secret,
+  encryptionKey: Buffer.from(encryptionKey, 'hex'),
+  port: Number(process.env.PORT || 4000),
+  origin: process.env.FRONTEND_URL || 'http://localhost:3000',
+  tokenSeconds: 8 * 3600,
+  maxSessionSeconds: 24 * 3600,
+};
