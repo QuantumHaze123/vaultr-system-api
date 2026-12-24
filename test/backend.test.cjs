@@ -69,6 +69,8 @@ test('public routes and JWT guard coverage', () => {
       'GET /users/me',
       'PATCH /users/me',
       'GET /vault',
+      'POST /vault/:id/password',
+      'POST /vault/:id/password/options',
       'POST /vault',
       'PATCH /vault/:id',
       'DELETE /vault/:id',
@@ -79,12 +81,28 @@ test('public routes and JWT guard coverage', () => {
       'PATCH /calendar/:id',
       'DELETE /calendar/:id',
       'GET /notes',
+      'GET /notes/count',
       'POST /notes',
       'DELETE /notes/:id',
       'PATCH /notes/:id',
       'POST /notes/:id/unlock',
     ].sort(),
   );
+});
+
+test('dashboard counts only the current user’s notes without reading content', async () => {
+  const { NotesRepository } = require('../dist/modules/notes/notes.repository');
+  const { NotesController } = require('../dist/modules/notes/notes.controller');
+  const repository = new NotesRepository({
+    note: {
+      count: async (query) => {
+        assert.deepEqual(query, { where: { userId: 'owner' } });
+        return 3;
+      },
+    },
+  });
+  const controller = new NotesController(new NotesService(repository));
+  assert.deepEqual(await controller.count({ sub: 'owner' }), { count: 3 });
 });
 
 test('renewal keeps the initial issue time and absolute limit', async () => {
@@ -111,7 +129,15 @@ test('legacy encrypted records and provider sign-in', async () => {
   const categories = new CategoriesService({});
   const vault = new VaultService(
     {
-      create: (data) => rows.push(data),
+      create: (data) => rows.push({ ...data, id: String(rows.length) }),
+      password: (userId, id) =>
+        rows.find((r) => r.userId === userId && r.id === id && r.signInMethod === 'password'),
+      find: (userId, id) => rows.find((r) => r.userId === userId && r.id === id),
+      update: (userId, id, data) =>
+        Object.assign(
+          rows.find((r) => r.userId === userId && r.id === id),
+          Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)),
+        ),
       list: (id) =>
         rows.filter((row) => row.userId === id).map((row) => ({ ...row, createdAt: new Date() })),
     },
@@ -122,11 +148,35 @@ test('legacy encrypted records and provider sign-in', async () => {
   await vault.create('a', { ...input, password: 'example' });
   await vault.create('a', { ...input, signInMethod: 'github' });
   assert.notEqual(rows[0].username, input.username);
+  await vault.create('a', { ...input, password: 'example' });
+  await vault.create('b', { ...input, password: 'example' });
+  assert.notEqual(rows[0].reuseTag, rows[3].reuseTag);
+  const original = rows[0].passwordCipher;
+  rows[0].passwordCipher = 'not decryptable';
+  const list = await vault.list('a');
   assert.deepEqual(
-    (await vault.list('a')).map((r) => r.password),
-    ['example', null],
+    list.map((r) => [r.hasPassword, r.reused]),
+    [
+      [true, true],
+      [false, false],
+      [true, true],
+    ],
   );
-  assert.deepEqual(await vault.list('b'), []);
+  for (const row of list)
+    for (const field of ['password', 'passwordCipher', 'reuseTag']) assert.ok(!(field in row));
+  assert.equal((await vault.list('b'))[0].reused, false);
+  rows[0].passwordCipher = original;
+  await assert.rejects(vault.password('b', '0'), { status: 404 });
+  await assert.rejects(vault.password('a', '1'), { status: 404 });
+  await vault.update('a', '0', { title: 'Changed', signInMethod: 'password' });
+  assert.equal(rows[0].passwordCipher, original);
+  assert.deepEqual(await vault.password('a', '0'), { password: 'example' });
+  await vault.update('a', '0', { password: 'replacement' });
+  assert.equal((await vault.list('a'))[0].reused, false);
+  assert.deepEqual(await vault.password('a', '0'), { password: 'replacement' });
+  await vault.update('a', '0', { signInMethod: 'google' });
+  assert.equal(rows[0].passwordCipher, null);
+  assert.equal(rows[0].reuseTag, null);
   await assert.rejects(categories.create('a', ' Work '), { status: 409 });
 });
 test('account locked notes conceal text and require a matching version and grant', async () => {
@@ -281,7 +331,7 @@ test('passkeys require ownership, user verification and a fresh challenge', asyn
       },
     },
     passkey: {
-      findMany: () => [],
+      findMany: () => (key ? [key] : []),
       create: ({ data }) => {
         key = data;
         return { id: data.id };
@@ -356,10 +406,10 @@ test('passkeys require ownership, user verification and a fresh challenge', asyn
     status: 401,
   });
   await service.register('user', enrollment.ticket, 'Laptop', registration);
-  const assertion = async (flags = 5) => {
-    const { ticket, options } = await service.options();
+  const assertion = async (flags = 5, access) => {
+    const { ticket, options } = access ?? (await service.options());
     const data = client('webauthn.get', options.challenge);
-    const auth = Buffer.concat([rp, Buffer.from([flags, 0, 0, 0, 1])]);
+    const auth = Buffer.concat([rp, Buffer.from([flags, 0, 0, 0, access ? 2 : 1])]);
     const signature = sign('sha256', Buffer.concat([auth, hash(data)]), privateKey);
     return [
       ticket,
@@ -383,6 +433,22 @@ test('passkeys require ownership, user verification and a fresh challenge', asyn
   assert.equal(jwt.verify(result.accessToken).sub, 'user');
   assert.equal(key.counter, 1n);
   await assert.rejects(service.login(...login), { status: 401 });
+  const { VaultController } = require('../dist/modules/vault/vault.controller');
+  let reads = 0;
+  const controller = new VaultController({ password: () => ++reads }, service);
+  const read = (proof, id = 'row', sub = 'user') => controller.password({ sub }, id, proof);
+  await assert.rejects(read({}), { status: 401 });
+  await assert.rejects(read({ password: 'bad' }), { status: 401 });
+  const access = await service.passwordOptions('user', 'row');
+  const [ticket, response] = await assertion(5, access);
+  const proof = { ticket, response };
+  await assert.rejects(read(proof, 'other'), { status: 401 });
+  await assert.rejects(read(proof, 'row', 'other'), { status: 401 });
+  await assert.rejects(service.login(ticket, response), { status: 401 });
+  assert.equal(reads, 0);
+  assert.equal(await read(proof), 1);
+  await assert.rejects(read(proof), { status: 401 });
+  assert.equal(await read({ password: 'correct' }), 2);
   await service.remove('other', credential.id, 'correct');
   assert.ok(key);
   await service.remove('user', credential.id, 'correct');

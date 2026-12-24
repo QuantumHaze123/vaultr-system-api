@@ -1,4 +1,4 @@
-import { Controller, Body, Param, Get, Post, Patch, Delete, UseGuards } from '@nestjs/common';
+import { Controller, Body, Param, Header, Get, Post, Patch, Delete, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SessionClaims } from '../../common/interfaces/session-claims';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
@@ -8,6 +8,11 @@ import { NotesService } from './notes.service';
 @UseGuards(JwtAuthGuard)
 export class NotesController {
   constructor(private service: NotesService) {}
+  @Get('count')
+  @Header('Cache-Control', 'private, no-store')
+  count(@CurrentUser() user: SessionClaims) {
+    return this.service.count(user.sub);
+  }
   @Get() list(@CurrentUser() user: SessionClaims) {
     return this.service.list(user.sub);
   }

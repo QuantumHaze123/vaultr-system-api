@@ -17,6 +17,9 @@ export class NotesService {
     private users: UsersService,
     private encryption: EncryptionService,
   ) {}
+  async count(userId: string) {
+    return { count: await this.notes.count(userId) };
+  }
   private encodeNote({ title, body, sealed, accountLocked }: NoteDto) {
     if (accountLocked && sealed !== undefined) throw new BadRequestException('Choose one lock type.');
     // A capability for this version only. Never include it in the note list.

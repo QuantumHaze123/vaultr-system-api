@@ -6,6 +6,9 @@ export class NotesRepository {
   current(userId: string, id: string, version: number) {
     return this.db.note.findFirst({ where: { id, userId, version }, select: { content: true } });
   }
+  count(userId: string) {
+    return this.db.note.count({ where: { userId } });
+  }
   list(userId: string) {
     return this.db.note.findMany({ where: { userId }, orderBy: { updatedAt: 'desc' } });
   }

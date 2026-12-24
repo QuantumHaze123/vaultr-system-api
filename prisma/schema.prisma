@@ -30,6 +30,7 @@ model Entry {
   user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   title          String
   username       String
+  reuseTag       String?  @map("reuse_tag")
   passwordCipher String?  @map("password_cipher")
   signInMethod   String   @default("password") @map("sign_in_method")
   url            String   @default("")

@@ -16,6 +16,6 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
   ],
   controllers: [AuthController, PasskeysController],
   providers: [AuthService, JwtAuthGuard, PasskeysService],
-  exports: [JwtModule, JwtAuthGuard],
+  exports: [JwtModule, JwtAuthGuard, PasskeysService],
 })
 export class AuthModule {}

@@ -2,6 +2,7 @@ import {
   Injectable,
   UnauthorizedException,
   ConflictException,
+  BadRequestException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import {
@@ -39,7 +40,7 @@ export class PasskeysService {
       orderBy: { createdAt: 'desc' },
     });
   }
-  private async checkPassword(userId: string, password: string) {
+  async checkPassword(userId: string, password: string) {
     if (!(await this.users.verifyPassword(userId, password)))
       throw new UnauthorizedException('Incorrect account password.');
   }
@@ -48,25 +49,27 @@ export class PasskeysService {
     await this.db.passkey.deleteMany({ where: { id, userId } });
     return { ok: true };
   }
-  // Registration challenges belong to one account. Discoverable sign-in challenges have no owner.
-  private async issue<T extends { challenge: string }>(options: T, userId: string | null) {
+  // Keep the purpose server-side. Base64url challenges never contain a colon.
+  private async issue<T extends { challenge: string }>(options: T, userId: string | null, scope = '') {
     const [, ticket] = await this.db.$transaction([
       this.db.passkeyChallenge.deleteMany({ where: { expiresAt: { lte: new Date() } } }),
       this.db.passkeyChallenge.create({
-        data: { userId, challenge: options.challenge, expiresAt: new Date(Date.now() + 180000) },
+        data: { userId, challenge: scope + options.challenge, expiresAt: new Date(Date.now() + 180000) },
       }),
     ]);
     return { options, ticket: ticket.id };
   }
-  private async consume(id: string, userId: string | null) {
+  private async consume(id: string, userId: string | null, scope = '') {
     const row = await this.db.passkeyChallenge.findUnique({ where: { id } });
     if (!row || row.userId !== userId) throw invalid();
+    const challenge = row.challenge.slice(scope.length);
+    if (!row.challenge.startsWith(scope) || !challenge || challenge.includes(':')) throw invalid();
     // Concurrent requests must not both use the same challenge.
     const { count } = await this.db.passkeyChallenge.deleteMany({
       where: { id, userId, expiresAt: { gt: new Date() } },
     });
     if (count !== 1) throw invalid();
-    return row.challenge;
+    return challenge;
   }
   async enroll(userId: string, password: string) {
     await this.checkPassword(userId, password);
@@ -116,15 +119,43 @@ export class PasskeysService {
       null,
     );
   }
-  async login(ticket: string, response: AuthenticationResponseJSON) {
-    const expectedChallenge = await this.consume(ticket, null);
+  async passwordOptions(userId: string, entryId: string) {
+    const keys = await this.list(userId);
+    if (!keys.length) throw new BadRequestException('No passkey registered. Use your account password.');
+    const options = await generateAuthenticationOptions({
+      rpID: origin.hostname,
+      userVerification: 'required',
+      allowCredentials: keys.map(({ id }) => ({ id })),
+    });
+    return this.issue(options, userId, 'password:' + encodeURIComponent(entryId) + ':');
+  }
+  async verifyPasswordAccess(
+    userId: string,
+    entryId: string,
+    ticket: string,
+    response: AuthenticationResponseJSON,
+  ) {
+    const challenge = await this.consume(
+      ticket,
+      userId,
+      'password:' + encodeURIComponent(entryId) + ':',
+    );
+    await this.verifyAssertion(challenge, response, userId);
+  }
+  private async verifyAssertion(
+    expectedChallenge: string,
+    response: AuthenticationResponseJSON,
+    owner?: string,
+  ) {
     if (typeof response.id !== 'string' || !response.id || response.id.length > 2048) throw invalid();
     const key = await this.db.passkey.findUnique({
       where: { id: response.id },
       include: { user: { select: { email: true } } },
     });
-    if (!key || response.response?.userHandle !== Buffer.from(key.userId).toString('base64url'))
-      throw invalid();
+    if (!key || (owner !== undefined && key.userId !== owner)) throw invalid();
+    // With an explicit credential list, authenticators may omit the user handle.
+    const handle = response.response?.userHandle;
+    if ((!owner || handle) && handle !== Buffer.from(key.userId).toString('base64url')) throw invalid();
     const result = await verifyAuthenticationResponse({
       ...expected,
       expectedChallenge,
@@ -139,6 +170,10 @@ export class PasskeysService {
       data: { counter: BigInt(result.authenticationInfo.newCounter) },
     });
     if (!count) throw invalid();
+    return key;
+  }
+  async login(ticket: string, response: AuthenticationResponseJSON) {
+    const key = await this.verifyAssertion(await this.consume(ticket, null), response);
     const email = key.user.email;
     return { email, accessToken: await this.jwt.signAsync({ sub: key.userId, email }) };
   }
