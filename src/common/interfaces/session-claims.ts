@@ -1,1 +1,1 @@
-export type SessionClaims = { sub: string; email: string; iat: number; started?: number };
+export type SessionClaims = { sid: string; sub: string; email: string; iat: number; started?: number };

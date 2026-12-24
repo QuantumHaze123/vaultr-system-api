@@ -1,3 +1,4 @@
+import { Throttle } from '@nestjs/throttler';
 import { Controller, Body, Post, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SessionClaims } from '../../common/interfaces/session-claims';
@@ -7,11 +8,20 @@ import { AuthService } from './auth.service';
 @Controller('auth')
 export class AuthController {
   constructor(private service: AuthService) {}
-  @Post('register') register(@Body() input: AuthDto) {
+  @Throttle({ default: { limit: 6, ttl: 60000 } })
+  @Post('register')
+  register(@Body() input: AuthDto) {
     return this.service.register(input);
   }
-  @Post('login') login(@Body() input: AuthDto) {
+  @Throttle({ default: { limit: 6, ttl: 60000 } })
+  @Post('login')
+  login(@Body() input: AuthDto) {
     return this.service.login(input);
+  }
+  @UseGuards(JwtAuthGuard)
+  @Post('logout')
+  logout(@CurrentUser() user: SessionClaims) {
+    return this.service.logout(user);
   }
   @UseGuards(JwtAuthGuard)
   @Post('renew')

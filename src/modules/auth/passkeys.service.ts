@@ -1,10 +1,10 @@
+import { SessionsService } from './sessions.service';
 import {
   Injectable,
   UnauthorizedException,
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -31,7 +31,7 @@ export class PasskeysService {
   constructor(
     private db: PrismaService,
     private users: UsersService,
-    private jwt: JwtService,
+    private sessions: SessionsService,
   ) {}
   list(userId: string) {
     return this.db.passkey.findMany({
@@ -175,6 +175,6 @@ export class PasskeysService {
   async login(ticket: string, response: AuthenticationResponseJSON) {
     const key = await this.verifyAssertion(await this.consume(ticket, null), response);
     const email = key.user.email;
-    return { email, accessToken: await this.jwt.signAsync({ sub: key.userId, email }) };
+    return { email, accessToken: await this.sessions.issue(key.userId, email) };
   }
 }

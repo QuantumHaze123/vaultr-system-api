@@ -1,3 +1,4 @@
+import { Throttle } from '@nestjs/throttler';
 import { Body, Controller, Get, Post, UseGuards, Header } from '@nestjs/common';
 import { IsString, IsObject, IsUUID, MaxLength, Matches, MinLength } from 'class-validator';
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@simplewebauthn/server';
@@ -27,7 +28,9 @@ export class PasskeysController {
   @Post('login/options') options() {
     return this.keys.options();
   }
-  @Post('login') login(@Body() b: AssertionDto) {
+  @Throttle({ default: { limit: 6, ttl: 60000 } })
+  @Post('login')
+  login(@Body() b: AssertionDto) {
     return this.keys.login(b.ticket, b.response);
   }
   @UseGuards(JwtAuthGuard)
@@ -37,6 +40,7 @@ export class PasskeysController {
     return this.keys.list(u.sub);
   }
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 6, ttl: 60000 } })
   @Post('register/options')
   enroll(@CurrentUser() u: SessionClaims, @Body() b: PasswordDto) {
     return this.keys.enroll(u.sub, b.password);
@@ -47,6 +51,7 @@ export class PasskeysController {
     return this.keys.register(u.sub, b.ticket, b.name, b.response);
   }
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 6, ttl: 60000 } })
   @Post('remove')
   remove(@CurrentUser() u: SessionClaims, @Body() b: RemoveDto) {
     return this.keys.remove(u.sub, b.id, b.password);

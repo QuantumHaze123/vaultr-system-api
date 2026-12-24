@@ -1,4 +1,10 @@
-import { ArgumentsHost, Catch, Logger, ServiceUnavailableException } from '@nestjs/common';
+import {
+  InternalServerErrorException,
+  ArgumentsHost,
+  Catch,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { BaseExceptionFilter } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 
@@ -15,7 +21,9 @@ export class DatabaseErrorFilter extends BaseExceptionFilter {
         code = 'P2024';
     }
     if (!code || !['P1001', 'P1002', 'P1017', 'P2024'].includes(code)) {
-      return super.catch(error, host);
+      // Prisma error messages can include query arguments and connection details.
+      Logger.error('Vault database operation failed', 'Database');
+      return super.catch(new InternalServerErrorException('Database operation failed.'), host);
     }
     Logger.warn('Database connection unavailable (' + code + ')', 'Database');
     return super.catch(

@@ -1,3 +1,4 @@
+import { SessionsService } from './sessions.service';
 import { PrismaModule } from '../../database/prisma.module';
 import { PasskeysController } from './passkeys.controller';
 import { PasskeysService } from './passkeys.service';
@@ -12,10 +13,19 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
   imports: [
     UsersModule,
     PrismaModule,
-    JwtModule.register({ secret: config.jwtSecret, signOptions: { expiresIn: config.tokenSeconds } }),
+    JwtModule.register({
+      secret: config.jwtSecret,
+      signOptions: {
+        expiresIn: config.tokenSeconds,
+        algorithm: 'HS256',
+        audience: 'vault-r-web',
+        issuer: 'vault-r-api',
+      },
+      verifyOptions: { algorithms: ['HS256'], audience: 'vault-r-web', issuer: 'vault-r-api' },
+    }),
   ],
   controllers: [AuthController, PasskeysController],
-  providers: [AuthService, JwtAuthGuard, PasskeysService],
-  exports: [JwtModule, JwtAuthGuard, PasskeysService],
+  providers: [SessionsService, AuthService, JwtAuthGuard, PasskeysService],
+  exports: [SessionsService, JwtModule, JwtAuthGuard, PasskeysService],
 })
 export class AuthModule {}

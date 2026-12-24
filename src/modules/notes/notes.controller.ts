@@ -1,3 +1,4 @@
+import { Throttle } from '@nestjs/throttler';
 import { Controller, Body, Param, Header, Get, Post, Patch, Delete, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SessionClaims } from '../../common/interfaces/session-claims';
@@ -33,11 +34,9 @@ export class NotesController {
   ) {
     return this.service.remove(user.sub, id, input);
   }
-  @Post(':id/unlock') unlock(
-    @CurrentUser() user: SessionClaims,
-    @Param('id') id: string,
-    @Body() input: UnlockNoteDto,
-  ) {
+  @Throttle({ default: { limit: 6, ttl: 60000 } })
+  @Post(':id/unlock')
+  unlock(@CurrentUser() user: SessionClaims, @Param('id') id: string, @Body() input: UnlockNoteDto) {
     return this.service.unlock(user.sub, id, input);
   }
 }

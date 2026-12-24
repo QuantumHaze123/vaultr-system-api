@@ -9,6 +9,6 @@ export const config = {
   encryptionKey: Buffer.from(encryptionKey, 'hex'),
   port: Number(process.env.PORT || 4000),
   origin: process.env.FRONTEND_URL || 'http://localhost:3000',
-  tokenSeconds: 8 * 3600,
+  tokenSeconds: 15 * 60,
   maxSessionSeconds: 24 * 3600,
 };

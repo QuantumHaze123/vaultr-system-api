@@ -1,3 +1,4 @@
+import { Throttle } from '@nestjs/throttler';
 import {
   Controller,
   UnauthorizedException,
@@ -39,6 +40,7 @@ export class VaultController {
   options(@CurrentUser() user: SessionClaims, @Param('id') id: string) {
     return this.keys.passwordOptions(user.sub, id);
   }
+  @Throttle({ default: { limit: 6, ttl: 60000 } })
   @Post(':id/password')
   @HttpCode(200)
   @Header('Cache-Control', 'private, no-store')

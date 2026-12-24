@@ -10,6 +10,8 @@ const { NestFactory, ModulesContainer } = require('@nestjs/core');
 const { RequestMethod } = require('@nestjs/common');
 const { JwtService } = require('@nestjs/jwt');
 const { AppModule } = require('../dist/app.module');
+const { SessionsService } = require('../dist/modules/auth/sessions.service');
+const { JwtAuthGuard } = require('../dist/common/guards/jwt-auth.guard');
 const { AuthService } = require('../dist/modules/auth/auth.service');
 const { VaultService } = require('../dist/modules/vault/vault.service');
 const { NotesService } = require('../dist/modules/notes/notes.service');
@@ -60,6 +62,7 @@ test('public routes and JWT guard coverage', () => {
       'POST /auth/login',
       'POST /auth/register',
       'POST /auth/renew',
+      'POST /auth/logout',
       'POST /auth/passkeys/login',
       'POST /auth/passkeys/login/options',
       'GET /auth/passkeys',
@@ -107,7 +110,9 @@ test('dashboard counts only the current user’s notes without reading content',
 
 test('renewal keeps the initial issue time and absolute limit', async () => {
   const now = Math.floor(Date.now() / 1000);
-  const claims = { iat: now - 86300, sub: 'user', email: 'test@example.invalid' };
+  const session = await app.get(SessionsService).issue('user', 'test@example.invalid');
+  const { sid } = app.get(JwtService).verify(session);
+  const claims = { sid, iat: now - 86300, sub: 'user', email: 'test@example.invalid' };
   const service = app.get(AuthService);
   const { accessToken } = await service.renew(claims);
   const renewed = app.get(JwtService).verify(accessToken);
@@ -352,7 +357,7 @@ test('passkeys require ownership, user verification and a fresh challenge', asyn
   const service = new PasskeysService(
     db,
     { verifyPassword: (_, pw) => pw === 'correct', profile: () => ({ email: 'user@example.org' }) },
-    jwt,
+    app.get(SessionsService),
   );
   await assert.rejects(service.enroll('user', 'bad'), { status: 401 });
   const enrollment = await service.enroll('user', 'correct');
@@ -454,4 +459,26 @@ test('passkeys require ownership, user verification and a fresh challenge', asyn
   await service.remove('user', credential.id, 'correct');
   assert.equal(key, null);
   await assert.rejects(service.login(...(await assertion())), { status: 401 });
+});
+
+test('signing out revokes the current session and its renewals only', async () => {
+  const sessions = app.get(SessionsService);
+  const guard = app.get(JwtAuthGuard);
+  const auth = app.get(AuthService);
+  const first = await sessions.issue('sample', 'sample@example.invalid');
+  const second = await sessions.issue('sample', 'sample@example.invalid');
+  const check = async (token) => {
+    const request = { headers: { authorization: 'Bearer ' + token } };
+    await guard.canActivate({ switchToHttp: () => ({ getRequest: () => request }) });
+    return request.user;
+  };
+  const claims = await check(first);
+  assert.equal(claims.exp - claims.iat, 900);
+  const refreshed = await auth.renew(claims);
+  await check(refreshed.accessToken);
+  auth.logout(claims);
+  await assert.rejects(check(first), { status: 401 });
+  await assert.rejects(check(refreshed.accessToken), { status: 401 });
+  await assert.rejects(auth.renew(claims), { status: 401 });
+  assert.equal((await check(second)).sub, 'sample');
 });

@@ -28,3 +28,11 @@ The application starts in `src/main.ts`. The root module wires up feature module
 The users module provides account lookups and password verification internally. Shared services handle encryption and hashing. Keep the existing environment keys when deploying this refactor. No database migration is needed.
 
 Run `npm test` after generating Prisma Client. It builds the backend and checks module wiring, routes, session renewal, credential compatibility and note protection using temporary keys and isolated data. It does not start an HTTP listener.
+
+## Local session security
+
+Use the matching Vault-R web gateway. Nest listens on 127.0.0.1 and rejects browser-originated traffic. Keep FRONTEND_URL aligned with VAULT_WEB_ORIGIN (default http://localhost:3000). All gateway requests share a loopback rate limit. Never expose the API directly.
+
+Access tokens last 15 minutes. Active sessions may renew for up to 24 hours. Logout invalidates the session and its renewals. The session registry is held in one process, so restarts require a fresh login. Multiple API workers would require a shared session registry and rate limiter.
+
+Saved passwords are recoverable by the API. Protect the encryption key separately from database backups. Never log request bodies, tokens or decrypted entries.
