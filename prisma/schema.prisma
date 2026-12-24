@@ -12,8 +12,11 @@ model User {
   id           String  @id @default(uuid())
   email        String  @unique
   passwordHash String  @map("password_hash")
+  displayName  String? @map("display_name") @db.VarChar(60)
+  avatar       String?
   entries      Entry[]
   categories   Category[]
+  calendarItems CalendarItem[]
   notes        Note[]
   @@schema("vaultr")
   @@map("users")
@@ -58,4 +61,15 @@ model Note {
   @@index([userId, updatedAt])
   @@schema("vaultr")
   @@map("notes")
+}
+
+model CalendarItem {
+  id      String @id @default(uuid())
+  userId  String @map("user_id")
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content String
+  version Int    @default(1)
+  @@index([userId])
+  @@schema("vaultr")
+  @@map("calendar_items")
 }

@@ -1,3 +1,5 @@
+import { CalendarModule } from './modules/calendar/calendar.module';
+import { ProfileModule } from './modules/profile/profile.module';
 import { Module } from '@nestjs/common';
 import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
@@ -9,9 +11,11 @@ import { NotesModule } from './modules/notes/notes.module';
   imports: [
     ThrottlerModule.forRoot([{ ttl: 60000, limit: 30 }]),
     AuthModule,
+    ProfileModule,
     CategoriesModule,
     VaultModule,
     NotesModule,
+    CalendarModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

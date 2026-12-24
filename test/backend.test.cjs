@@ -54,12 +54,18 @@ test('public routes and JWT guard coverage', () => {
       'POST /auth/login',
       'POST /auth/register',
       'POST /auth/renew',
+      'GET /users/me',
+      'PATCH /users/me',
       'GET /vault',
       'POST /vault',
       'PATCH /vault/:id',
       'DELETE /vault/:id',
       'GET /vault/categories',
       'POST /vault/categories',
+      'GET /calendar',
+      'POST /calendar',
+      'PATCH /calendar/:id',
+      'DELETE /calendar/:id',
       'GET /notes',
       'POST /notes',
       'DELETE /notes/:id',
@@ -137,4 +143,99 @@ test('account locked notes conceal text and require a matching version and grant
   assert.equal(edited.version, 2);
   await assert.rejects(notes.remove('a', 'note', { version: 1, grant }), { status: 409 });
   await assert.rejects(notes.remove('a', 'note', { version: 2, grant }), { status: 401 });
+});
+
+test('profile changes are user scoped and email changes require a password', async () => {
+  const { UsersService } = require('../dist/modules/users/users.service');
+  const users = new UsersService(
+    { byId: async () => ({ passwordHash: 'test' }), updateProfile: (id, data) => ({ id, ...data }) },
+    { matches: async (p) => p === 'correct' },
+  );
+  await assert.rejects(users.updateProfile('a', { email: 'new@example.org' }), { status: 401 });
+  await assert.rejects(users.updateProfile('a', { avatar: 'invalid' }), { status: 400 });
+  assert.deepEqual(
+    await users.updateProfile('a', {
+      email: 'NEW@example.org',
+      displayName: ' Name ',
+      avatar: null,
+      currentPassword: 'correct',
+    }),
+    { id: 'a', email: 'new@example.org', displayName: 'Name', avatar: null },
+  );
+});
+test('calendar encrypts data and checks ownership, versions and dates', async () => {
+  const { CalendarService } = require('../dist/modules/calendar/calendar.service');
+  let row;
+  const repo = {
+    list: async (userId) => (row.userId === userId ? [row] : []),
+    create: (userId, content) => (row = { id: '1', userId, content, version: 1 }),
+    update: (userId, id, version, content) =>
+      row.userId === userId && row.version === version
+        ? [(row = { ...row, content, version: version + 1 })]
+        : [],
+    remove: (userId, id, version) => ({
+      count: Number(row.userId === userId && row.version === version),
+    }),
+  };
+  const service = new CalendarService(repo, app.get(EncryptionService));
+  const input = {
+    kind: 'reminder',
+    title: 'Private reminder',
+    details: '',
+    start: '2028-02-29',
+    end: '2028-02-29',
+    allDay: true,
+    alertMinutes: 0,
+    done: false,
+  };
+  const item = await service.create('a', input);
+  assert.equal(row.content.includes(input.title), false);
+  assert.deepEqual(await service.list('b'), []);
+  assert.equal((await service.list('a'))[0].title, input.title);
+  await assert.rejects(service.update('b', '1', item), { status: 409 });
+  await assert.rejects(service.create('a', { ...input, start: '2027-02-29' }), { status: 400 });
+  await assert.rejects(
+    service.create('a', {
+      ...input,
+      kind: 'event',
+      allDay: false,
+      start: '2027-01-02T01:00:00.000Z',
+      end: '2027-01-02T00:00:00.000Z',
+    }),
+    { status: 400 },
+  );
+  assert.equal((await service.update('a', '1', { ...item, done: true })).done, true);
+  await assert.rejects(service.remove('a', '1', 1), { status: 409 });
+  assert.deepEqual(await service.remove('a', '1', 2), { ok: true });
+  const series = {
+    ...input,
+    repeat: 'weekly',
+    weekdays: [2, 3, 5],
+    interval: 2,
+    repeatUntil: '2028-05-01',
+    completed: [input.start],
+  };
+  const saved = await service.create('a', series);
+  assert.deepEqual(saved, { ...series, id: '1', version: 1 });
+  assert.equal(row.content.includes(series.repeatUntil), false);
+  for (const change of [
+    { done: true },
+    { kind: 'event' },
+    { repeatUntil: '2027-12-01' },
+    { completed: ['2028-02-31'] },
+    { repeat: 'daily' },
+    { repeat: undefined },
+  ])
+    await assert.rejects(service.create('a', { ...series, ...change }), { status: 400 });
+});
+
+test('weekly schedules accept only distinct weekday numbers', async () => {
+  const { validate } = require('class-validator');
+  const { CalendarDto } = require('../dist/modules/calendar/calendar.dto');
+  async function hasWeekdayError(weekdays) {
+    const errors = await validate(Object.assign(new CalendarDto(), { weekdays }));
+    return errors.some((e) => e.property === 'weekdays');
+  }
+  for (const days of [undefined, [3], [0, 2, 4, 6]]) assert.equal(await hasWeekdayError(days), false);
+  for (const days of [[], [2, 2], [7], [-1], [1.5], null]) assert.equal(await hasWeekdayError(days), true);
 });
