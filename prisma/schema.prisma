@@ -17,6 +17,7 @@ model User {
   entries      Entry[]
   categories   Category[]
   calendarItems CalendarItem[]
+  pushDevices PushDevice[]
   passkeys Passkey[]
   challenges PasskeyChallenge[]
   notes        Note[]
@@ -101,4 +102,31 @@ model PasskeyChallenge {
   @@index([expiresAt])
   @@schema("vaultr")
   @@map("passkey_challenges")
+}
+
+model PushDevice {
+  id String @id
+  userId String @map("user_id")
+  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  subscription String
+  zone String
+  createdAt DateTime @default(now()) @map("created_at")
+  deliveries PushDelivery[]
+  @@index([userId])
+  @@map("push_devices")
+  @@schema("vaultr")
+}
+
+model PushDelivery {
+  deviceId String @map("device_id")
+  device PushDevice @relation(fields:[deviceId],references:[id],onDelete:Cascade)
+  occurrence String
+  due DateTime
+  kind String
+  sent Boolean @default(false)
+  read Boolean @default(false)
+  @@id([deviceId,occurrence])
+  @@index([due])
+  @@map("push_deliveries")
+  @@schema("vaultr")
 }

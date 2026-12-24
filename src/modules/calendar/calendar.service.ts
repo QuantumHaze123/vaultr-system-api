@@ -1,3 +1,4 @@
+import { VersionedId } from '../../common/batch-delete';
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import type { CalendarItem } from '@prisma/client';
 import { EncryptionService } from '../../shared/encryption/encryption.service';
@@ -25,13 +26,33 @@ export class CalendarService {
     end,
     allDay,
     alertMinutes,
+    alertTime,
     done,
     repeat,
     interval,
     weekdays,
     repeatUntil,
     completed,
+    snoozes,
   }: CalendarDto) {
+    if (snoozes) {
+      const entries = Object.entries(snoozes);
+      const now = Date.now();
+      if (
+        entries.length > 3 ||
+        entries.some(
+          ([key, until]) =>
+            !/^\d{13}$/.test(key) ||
+            +key > now + 60000 ||
+            !Number.isSafeInteger(until) ||
+            until <= +key ||
+            until > now + 3660000 ||
+            until - Number(key) > 90000000,
+        )
+      )
+        throw new BadRequestException('Invalid snooze time.');
+      snoozes = Object.fromEntries(entries.filter(([, until]) => until > now - 86400000));
+    }
     if (!valid(start, allDay) || !valid(end, allDay))
       throw new BadRequestException('Invalid calendar date.');
     if (kind === 'event' && (done || (allDay ? end < start : end <= start)))
@@ -58,12 +79,14 @@ export class CalendarService {
         end,
         allDay,
         alertMinutes,
+        alertTime: allDay && alertMinutes >= 0 ? alertTime : undefined,
         done,
         repeat,
         interval,
         weekdays,
         repeatUntil,
         completed,
+        snoozes: done || alertMinutes < 0 ? undefined : snoozes,
       }),
     );
   }
@@ -84,6 +107,9 @@ export class CalendarService {
   async update(userId: string, id: string, input: UpdateCalendarDto) {
     const [row] = await this.items.update(userId, id, input.version, this.encode(input));
     return this.decode(row);
+  }
+  async removeBatch(userId: string, items: VersionedId[]) {
+    return this.items.removeBatch(userId, items);
   }
   async remove(userId: string, id: string, version: number) {
     const { count } = await this.items.remove(userId, id, version);
