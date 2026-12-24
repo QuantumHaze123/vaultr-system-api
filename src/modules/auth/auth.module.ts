@@ -1,3 +1,6 @@
+import { PrismaModule } from '../../database/prisma.module';
+import { PasskeysController } from './passkeys.controller';
+import { PasskeysService } from './passkeys.service';
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { config } from '../../config/app.config';
@@ -8,10 +11,11 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 @Module({
   imports: [
     UsersModule,
+    PrismaModule,
     JwtModule.register({ secret: config.jwtSecret, signOptions: { expiresIn: config.tokenSeconds } }),
   ],
-  controllers: [AuthController],
-  providers: [AuthService, JwtAuthGuard],
+  controllers: [AuthController, PasskeysController],
+  providers: [AuthService, JwtAuthGuard, PasskeysService],
   exports: [JwtModule, JwtAuthGuard],
 })
 export class AuthModule {}

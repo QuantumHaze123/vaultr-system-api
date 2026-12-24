@@ -17,6 +17,8 @@ model User {
   entries      Entry[]
   categories   Category[]
   calendarItems CalendarItem[]
+  passkeys Passkey[]
+  challenges PasskeyChallenge[]
   notes        Note[]
   @@schema("vaultr")
   @@map("users")
@@ -72,4 +74,30 @@ model CalendarItem {
   @@index([userId])
   @@schema("vaultr")
   @@map("calendar_items")
+}
+
+model Passkey {
+  id           String   @id
+  userId       String   @map("user_id")
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name         String   @db.VarChar(60)
+  publicKey    Bytes    @map("public_key")
+  counter      BigInt
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@schema("vaultr")
+  @@map("passkeys")
+}
+
+model PasskeyChallenge {
+  id        String   @id @default(uuid())
+  challenge String
+  userId    String?  @map("user_id")
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime @map("expires_at")
+
+  @@index([expiresAt])
+  @@schema("vaultr")
+  @@map("passkey_challenges")
 }

@@ -1,6 +1,7 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { randomBytes, createCipheriv } = require('node:crypto');
+process.env.FRONTEND_URL = 'http://localhost:3000';
 process.env.JWT_SECRET = randomBytes(32).toString('hex');
 process.env.ENCRYPTION_KEY = randomBytes(32).toString('hex');
 process.env.DATABASE_URL = 'postgresql://localhost:1/unused';
@@ -41,7 +42,12 @@ test('public routes and JWT guard coverage', () => {
         );
         assert.equal(
           guards.some((guard) => guard.name === 'JwtAuthGuard'),
-          !['POST /auth/login', 'POST /auth/register'].includes(route),
+          ![
+            'POST /auth/passkeys/login',
+            'POST /auth/passkeys/login/options',
+            'POST /auth/login',
+            'POST /auth/register',
+          ].includes(route),
           route,
         );
         routes.push(route);
@@ -54,6 +60,12 @@ test('public routes and JWT guard coverage', () => {
       'POST /auth/login',
       'POST /auth/register',
       'POST /auth/renew',
+      'POST /auth/passkeys/login',
+      'POST /auth/passkeys/login/options',
+      'GET /auth/passkeys',
+      'POST /auth/passkeys/register',
+      'POST /auth/passkeys/register/options',
+      'POST /auth/passkeys/remove',
       'GET /users/me',
       'PATCH /users/me',
       'GET /vault',
@@ -237,5 +249,143 @@ test('weekly schedules accept only distinct weekday numbers', async () => {
     return errors.some((e) => e.property === 'weekdays');
   }
   for (const days of [undefined, [3], [0, 2, 4, 6]]) assert.equal(await hasWeekdayError(days), false);
-  for (const days of [[], [2, 2], [7], [-1], [1.5], null]) assert.equal(await hasWeekdayError(days), true);
+  for (const days of [[], [2, 2], [7], [-1], [1.5], null])
+    assert.equal(await hasWeekdayError(days), true);
+});
+
+test('passkeys require ownership, user verification and a fresh challenge', async () => {
+  const { PasskeysService } = require('../dist/modules/auth/passkeys.service');
+  const { isoCBOR } = require('@simplewebauthn/server/helpers');
+  const { generateKeyPairSync, sign, createHash, randomUUID } = require('node:crypto');
+  const challenges = new Map();
+  let key;
+  const db = {
+    $transaction: (ops) => Promise.all(ops),
+    passkeyChallenge: {
+      create: ({ data }) => {
+        const row = { ...data, id: randomUUID() };
+        challenges.set(row.id, row);
+        return row;
+      },
+      findUnique: ({ where }) => challenges.get(where.id),
+      deleteMany: ({ where }) => {
+        const row = challenges.get(where.id);
+        return {
+          count: Number(
+            !!row &&
+              row.userId === where.userId &&
+              row.expiresAt > where.expiresAt.gt &&
+              challenges.delete(where.id),
+          ),
+        };
+      },
+    },
+    passkey: {
+      findMany: () => [],
+      create: ({ data }) => {
+        key = data;
+        return { id: data.id };
+      },
+      findUnique: ({ where }) =>
+        key?.id === where.id ? { ...key, user: { email: 'user@example.org' } } : null,
+      updateMany: ({ data, where }) => {
+        assert.equal(where.counter, key.counter);
+        Object.assign(key, data);
+        return { count: 1 };
+      },
+      deleteMany: ({ where }) => {
+        if (key.userId === where.userId && key.id === where.id) key = null;
+      },
+    },
+  };
+  const jwt = app.get(JwtService);
+  const service = new PasskeysService(
+    db,
+    { verifyPassword: (_, pw) => pw === 'correct', profile: () => ({ email: 'user@example.org' }) },
+    jwt,
+  );
+  await assert.rejects(service.enroll('user', 'bad'), { status: 401 });
+  const enrollment = await service.enroll('user', 'correct');
+  assert.equal(enrollment.options.authenticatorSelection.residentKey, 'required');
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const { x, y } = publicKey.export({ format: 'jwk' });
+  const hash = (value) => createHash('sha256').update(value).digest();
+  const encode = (value) => Buffer.from(value).toString('base64url');
+  const rp = hash(enrollment.options.rp.id);
+  const id = randomBytes(32);
+  const credential = {
+    id: encode(id),
+    rawId: encode(id),
+    type: 'public-key',
+    clientExtensionResults: {},
+  };
+  const client = (type, challenge) =>
+    Buffer.from(JSON.stringify({ type, challenge, origin: 'http://localhost:3000' }));
+  const cose = isoCBOR.encode(
+    new Map([
+      [1, 2],
+      [3, -7],
+      [-1, 1],
+      [-2, new Uint8Array(Buffer.from(x, 'base64url'))],
+      [-3, new Uint8Array(Buffer.from(y, 'base64url'))],
+    ]),
+  );
+  const authData = Buffer.concat([
+    rp,
+    Buffer.from([69]),
+    Buffer.alloc(20),
+    Buffer.from([0, id.length]),
+    id,
+    cose,
+  ]);
+  const attestation = isoCBOR.encode(
+    new Map([
+      ['fmt', 'none'],
+      ['attStmt', new Map()],
+      ['authData', new Uint8Array(authData)],
+    ]),
+  );
+  const registration = {
+    ...credential,
+    response: {
+      clientDataJSON: encode(client('webauthn.create', enrollment.options.challenge)),
+      attestationObject: encode(attestation),
+    },
+  };
+  await assert.rejects(service.register('other', enrollment.ticket, 'Laptop', registration), {
+    status: 401,
+  });
+  await service.register('user', enrollment.ticket, 'Laptop', registration);
+  const assertion = async (flags = 5) => {
+    const { ticket, options } = await service.options();
+    const data = client('webauthn.get', options.challenge);
+    const auth = Buffer.concat([rp, Buffer.from([flags, 0, 0, 0, 1])]);
+    const signature = sign('sha256', Buffer.concat([auth, hash(data)]), privateKey);
+    return [
+      ticket,
+      {
+        ...credential,
+        response: {
+          clientDataJSON: encode(data),
+          authenticatorData: encode(auth),
+          userHandle: enrollment.options.user.id,
+          signature: encode(signature),
+        },
+      },
+    ];
+  };
+  await assert.rejects(service.login(...(await assertion(1))), { status: 401 });
+  const expired = await assertion();
+  challenges.get(expired[0]).expiresAt = new Date(0);
+  await assert.rejects(service.login(...expired), { status: 401 });
+  const login = await assertion();
+  const result = await service.login(...login);
+  assert.equal(jwt.verify(result.accessToken).sub, 'user');
+  assert.equal(key.counter, 1n);
+  await assert.rejects(service.login(...login), { status: 401 });
+  await service.remove('other', credential.id, 'correct');
+  assert.ok(key);
+  await service.remove('user', credential.id, 'correct');
+  assert.equal(key, null);
+  await assert.rejects(service.login(...(await assertion())), { status: 401 });
 });
