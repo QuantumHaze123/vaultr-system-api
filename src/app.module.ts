@@ -1,3 +1,4 @@
+import { PushModule } from './modules/push/push.module';
 import { CalendarModule } from './modules/calendar/calendar.module';
 import { ProfileModule } from './modules/profile/profile.module';
 import { Module } from '@nestjs/common';
@@ -16,6 +17,7 @@ import { NotesModule } from './modules/notes/notes.module';
     VaultModule,
     NotesModule,
     CalendarModule,
+    PushModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })

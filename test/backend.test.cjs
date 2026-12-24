@@ -72,6 +72,12 @@ test('public routes and JWT guard coverage', () => {
       'GET /users/me',
       'PATCH /users/me',
       'GET /vault',
+      'GET /vault/emails',
+      'GET /vault/summary',
+      'POST /vault/search',
+      'POST /vault/batch-delete',
+      'POST /notes/batch-delete',
+      'POST /calendar/batch-delete',
       'POST /vault/:id/password',
       'POST /vault/:id/password/options',
       'POST /vault',
@@ -80,6 +86,14 @@ test('public routes and JWT guard coverage', () => {
       'GET /vault/categories',
       'POST /vault/categories',
       'GET /calendar',
+      'GET /calendar/list',
+      'POST /notes/search',
+      'GET /push/key',
+      'POST /push/subscribe',
+      'POST /push/remove',
+      'POST /push/test',
+      'GET /push/history',
+      'POST /push/read',
       'POST /calendar',
       'PATCH /calendar/:id',
       'DELETE /calendar/:id',
@@ -143,8 +157,19 @@ test('legacy encrypted records and provider sign-in', async () => {
           rows.find((r) => r.userId === userId && r.id === id),
           Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)),
         ),
-      list: (id) =>
-        rows.filter((row) => row.userId === id).map((row) => ({ ...row, createdAt: new Date() })),
+      count: ({ userId }) => rows.filter((row) => row.userId === userId).length,
+      reused: (id) =>
+        rows.filter(
+          (r) =>
+            r.userId === id &&
+            r.reuseTag &&
+            rows.some((x) => x.userId === id && x !== r && x.reuseTag === r.reuseTag),
+        ),
+      list: ({ userId: id }, skip, take) =>
+        rows
+          .filter((row) => row.userId === id)
+          .slice(skip, skip + take)
+          .map((row) => ({ ...row, createdAt: new Date() })),
     },
     categories,
     encryption,
@@ -158,7 +183,12 @@ test('legacy encrypted records and provider sign-in', async () => {
   assert.notEqual(rows[0].reuseTag, rows[3].reuseTag);
   const original = rows[0].passwordCipher;
   rows[0].passwordCipher = 'not decryptable';
-  const list = await vault.list('a');
+  const list = (await vault.list('a')).items;
+  const last = await vault.list('a', { page: '4', limit: '1' });
+  assert.deepEqual(
+    [last.page, last.total, last.limit, last.totalPages, last.items.length, last.items[0].reused],
+    [3, 3, 1, 3, 1, true],
+  );
   assert.deepEqual(
     list.map((r) => [r.hasPassword, r.reused]),
     [
@@ -169,7 +199,7 @@ test('legacy encrypted records and provider sign-in', async () => {
   );
   for (const row of list)
     for (const field of ['password', 'passwordCipher', 'reuseTag']) assert.ok(!(field in row));
-  assert.equal((await vault.list('b'))[0].reused, false);
+  assert.equal((await vault.list('b')).items[0].reused, false);
   rows[0].passwordCipher = original;
   await assert.rejects(vault.password('b', '0'), { status: 404 });
   await assert.rejects(vault.password('a', '1'), { status: 404 });
@@ -177,7 +207,7 @@ test('legacy encrypted records and provider sign-in', async () => {
   assert.equal(rows[0].passwordCipher, original);
   assert.deepEqual(await vault.password('a', '0'), { password: 'example' });
   await vault.update('a', '0', { password: 'replacement' });
-  assert.equal((await vault.list('a'))[0].reused, false);
+  assert.equal((await vault.list('a')).items[0].reused, false);
   assert.deepEqual(await vault.password('a', '0'), { password: 'replacement' });
   await vault.update('a', '0', { signInMethod: 'google' });
   assert.equal(rows[0].passwordCipher, null);
@@ -255,7 +285,15 @@ test('calendar encrypts data and checks ownership, versions and dates', async ()
     alertMinutes: 0,
     done: false,
   };
-  const item = await service.create('a', input);
+  const now = Date.now();
+  const snoozes = { [now]: now + 600000 };
+  const custom = await service.create('a', { ...input, alertTime: '17:45' });
+  assert.equal(custom.alertTime, '17:45');
+  assert.equal((await service.list('a'))[0].alertTime, '17:45');
+  const item = await service.create('a', { ...input, snoozes });
+  assert.deepEqual(item.snoozes, snoozes);
+  assert(!row.content.includes(String(now)));
+  await assert.rejects(service.create('a', { ...input, snoozes: { bad: now } }), { status: 400 });
   assert.equal(row.content.includes(input.title), false);
   assert.deepEqual(await service.list('b'), []);
   assert.equal((await service.list('a'))[0].title, input.title);
@@ -481,4 +519,414 @@ test('signing out revokes the current session and its renewals only', async () =
   await assert.rejects(check(refreshed.accessToken), { status: 401 });
   await assert.rejects(auth.renew(claims), { status: 401 });
   assert.equal((await check(second)).sub, 'sample');
+});
+
+test('push scheduling tracks local weeks, lead times, DST, month ends and completion', () => {
+  const { dueAlert } = require('../dist/modules/push/due');
+  const base = {
+    id: 'id',
+    kind: 'reminder',
+    start: '2026-12-30T10:00:00.000Z',
+    repeat: 'weekly',
+    weekdays: [3],
+    alertMinutes: 10,
+  };
+  const when = Date.parse('2027-01-06T09:50:00Z');
+  const due = (change = {}, at = when) => dueAlert({ ...base, ...change }, 'Asia/Manila', at);
+  assert.equal(due().at, when);
+  assert(!due({}, when - 1));
+  assert(!due({}, when + 300000));
+  assert(!due({ completed: ['2027-01-06'] }));
+  assert(!due({ repeatUntil: '2027-01-05' }));
+  assert(!due({ interval: 2 }));
+  assert(!due({ done: true }));
+  assert(!due({ alertMinutes: -1 }));
+  assert(due({ kind: 'event', repeat: undefined, start: '2027-01-06T10:00:00.000Z' }));
+  assert(
+    due(
+      { allDay: true, start: '2027-01-31', repeat: 'monthly', alertMinutes: 0 },
+      Date.parse('2027-02-28T01:00:00Z'),
+    ),
+  );
+  assert(
+    dueAlert(
+      { ...base, repeat: 'daily', start: '2026-03-07T14:00:00Z' },
+      'America/New_York',
+      Date.parse('2026-03-08T12:50:00Z'),
+    ),
+  );
+});
+test('push service limits recipients, uses encrypted subscriptions, retries failures and retires invalid devices', async (t) => {
+  const { PushService, endpointId } = require('../dist/modules/push/push.service');
+  const webpush = require('web-push');
+  assert.throws(() => endpointId('https://localhost/'));
+  assert.throws(() => endpointId('https://fcm.googleapis.com.example.org/device'));
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/sample';
+  const id = endpointId(endpoint);
+  const device = { id, userId: 'u', createdAt: new Date(0), zone: 'Asia/Manila' };
+  let claimed = false,
+    removed = false,
+    sent = false;
+  const db = {
+    pushDevice: {
+      upsert: async () => ({ userId: 'u' }),
+      updateMany: async ({ data }) => Object.assign(device, data),
+      findFirst: async ({ where }) => (where.userId === 'u' ? device : null),
+      findMany: async () => [device],
+      deleteMany: async () => {
+        removed = true;
+      },
+    },
+    pushDelivery: {
+      createMany: async () => {
+        if (claimed) return { count: 0 };
+        claimed = true;
+        return { count: 1 };
+      },
+      updateMany: async () => {
+        sent = true;
+      },
+      deleteMany: async () => {
+        claimed = false;
+      },
+    },
+  };
+  const calendar = {
+    list: async (owner) => {
+      assert.equal(owner, 'u');
+      return [
+        {
+          id: 'x',
+          kind: 'reminder',
+          start: new Date(Date.now() - 1000).toISOString(),
+          alertMinutes: 0,
+          title: 'Pay bill',
+          details: 'secret',
+        },
+      ];
+    },
+  };
+  const service = new PushService(db, calendar, app.get(EncryptionService));
+  service.keys = () => webpush.generateVAPIDKeys();
+  const keys = webpush.generateVAPIDKeys();
+  const sub = {
+    endpoint,
+    zone: 'Asia/Manila',
+    auth: randomBytes(16).toString('base64url'),
+    p256dh: keys.publicKey,
+  };
+  await assert.rejects(service.subscribe('other', sub), { status: 409 });
+  await service.subscribe('u', sub);
+  assert(!device.subscription.includes(endpoint));
+  await assert.rejects(service.test('other', id), { status: 404 });
+  const payloads = [];
+  let failure = 503;
+  t.mock.method(webpush, 'sendNotification', async (target, body, opts) => {
+    assert.equal(target.endpoint, endpoint);
+    assert.equal(opts.TTL, JSON.parse(body).kind === 'test' ? 300 : 86400);
+    assert(webpush.generateRequestDetails(target, body, opts).body.length > 0);
+    payloads.push(body);
+    if (failure) throw { statusCode: failure };
+  });
+  await service.tick();
+  assert(!claimed);
+  failure = 0;
+  await service.tick();
+  await service.tick();
+  assert(sent);
+  assert.equal(payloads.length, 2);
+  assert.equal(JSON.parse(payloads[0]).title, 'Pay bill');
+  assert.doesNotMatch(payloads.join(''), /private|secret/);
+  failure = 410;
+  await assert.rejects(service.test('u', id), { status: 404 });
+  assert(removed);
+});
+
+test('snooze fires once per delivery key, respects completion and leaves the next week unchanged', () => {
+  const { dueAlerts } = require('../dist/modules/push/due');
+  const zone = 'Asia/Manila';
+  const start = '2026-12-30T15:58:00.000Z';
+  const at = Date.parse(start) - 300000,
+    until = at + 900000;
+  for (const kind of ['event', 'reminder']) {
+    const row = {
+      kind,
+      start,
+      alertMinutes: 5,
+      id: 'one',
+      snoozes: { [at]: until },
+      ...(kind === 'reminder' ? { repeat: 'weekly', weekdays: [3] } : {}),
+    };
+    assert.deepEqual(dueAlerts(row, zone, at), []);
+    assert.deepEqual(dueAlerts(row, zone, until - 1), []);
+    const [again] = dueAlerts(row, zone, until);
+    assert.equal(again.at, until);
+    assert.equal(again.key, 'one-' + at + '-s' + until);
+    assert.deepEqual(dueAlerts(row, zone, until + 300000), []);
+    assert.deepEqual(dueAlerts({ ...row, done: true }, zone, until), []);
+    if (kind === 'reminder') {
+      assert.deepEqual(dueAlerts({ ...row, completed: ['2026-12-30'] }, zone, until), []);
+      assert.equal(dueAlerts(row, zone, at + 7 * 86400000).length, 1);
+    }
+  }
+});
+
+test('vault validates page bounds and applies filters, stable ordering and database limits', async () => {
+  const { ListDto } = require('../dist/modules/vault/dto/list.dto');
+  const { validateSync } = require('class-validator');
+  const { VaultRepository } = require('../dist/modules/vault/vault.repository');
+  for (const q of [
+    { page: '0' },
+    { page: '-1' },
+    { limit: '1.5' },
+    { limit: '101' },
+    { limit: '0' },
+    { limit: ['10', '20'] },
+    { order: 'bad' },
+    { userId: 'x' },
+  ])
+    assert(
+      validateSync(Object.assign(new ListDto(), q), { whitelist: true, forbidNonWhitelisted: true })
+        .length > 0,
+    );
+  for (const limit of ['5', '10', '25', '50', '100'])
+    assert.equal(validateSync(Object.assign(new ListDto(), { limit, page: '2' })).length, 0);
+  let query;
+  const repo = new VaultRepository({
+    entry: {
+      groupBy: async ({ where, by }) => {
+        assert.equal(where.userId, 'a');
+        return by.includes('reuseTag')
+          ? [{ reuseTag: 'tag', _count: { id: 2 } }]
+          : [{ favorite: true, category: 'Work', signInMethod: 'password', _count: { id: 15 } }];
+      },
+      findMany: async (options) => {
+        query = options;
+        return options.select.title ? [] : [{ id: 'match', username: 'a@example.org' }];
+      },
+      count: async () => 15,
+    },
+  });
+  const vault = new VaultService(repo, {}, { decrypt: (value) => value });
+  const first = await vault.list('a');
+  assert.deepEqual([query.skip, query.take, first.page, first.totalPages], [0, 10, 1, 2]);
+  assert(!query.select.passwordCipher);
+  assert.deepEqual(query.orderBy, [{ createdAt: 'desc' }, { id: 'asc' }]);
+  await vault.list('a', {
+    page: '2',
+    limit: '10',
+    view: 'passwords',
+    category: 'Work',
+    reused: 'true',
+    order: 'asc',
+    search: 'EXAMPLE',
+  });
+  assert.equal(query.where.userId, 'a');
+  assert.equal(query.where.category, 'Work');
+  assert.equal(query.where.signInMethod, 'password');
+  assert.deepEqual(query.where.OR[0].id.in, ['match']);
+  assert.deepEqual(query.where.reuseTag.in, ['tag']);
+  assert.deepEqual([query.skip, query.take], [10, 10]);
+  assert.deepEqual(query.orderBy, [{ title: 'asc' }, { id: 'asc' }]);
+  const totals = await vault.summary('a');
+  assert.deepEqual(
+    [totals.total, totals.reused, totals.favorites, totals.categories.Work],
+    [15, 2, 15, 15],
+  );
+});
+
+test('notes page across encrypted batches and never search a protected body', async () => {
+  const encryption = app.get(EncryptionService);
+  const calls = [];
+  const rows = Array.from({ length: 105 }, (_, i) => ({
+    id: String(i),
+    version: 1,
+    updatedAt: new Date(),
+    content: encryption.encrypt(
+      JSON.stringify({
+        title: 'Note ' + i,
+        body:
+          i === 104
+            ? 'vaultr:rich:v1:' +
+              JSON.stringify({
+                type: 'doc',
+                content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Needle' }] }],
+              })
+            : 'Needle',
+        grant: i === 101 ? 'hidden' : undefined,
+      }),
+    ),
+  }));
+  const service = new NotesService(
+    {
+      count: async (user) => (user === 'a' ? rows.length : 0),
+      list: async (user, skip, take) => {
+        assert.equal(user, 'a');
+        calls.push([skip, take]);
+        return rows.slice(skip, skip + take);
+      },
+    },
+    {},
+    encryption,
+  );
+  const page = await service.list('a', { page: '5', limit: '25' });
+  assert.deepEqual(calls, [[100, 25]]);
+  assert.deepEqual([page.total, page.totalPages, page.items.length], [105, 5, 5]);
+  assert.equal(page.items[1].body, '');
+  const matched = await service.list('a', { page: '99', limit: '10' }, 'needle');
+  assert.deepEqual(
+    [matched.total, matched.page, matched.items.length, matched.items.at(-1).id],
+    [104, 11, 4, '104'],
+  );
+  assert.equal((await service.list('a', {}, 'paragraph')).total, 0);
+});
+
+test('schedule pages filter before slicing, preserve off-page alerts and page completed occurrences', () => {
+  const { calendarPage } = require('../dist/modules/calendar/calendar-page');
+  const now = Date.parse('2026-12-24T08:00:00Z');
+  const base = {
+    kind: 'reminder',
+    start: '2026-12-23T08:00:00.000Z',
+    end: '2026-12-23T08:00:00.000Z',
+    done: false,
+    allDay: false,
+    alertMinutes: 0,
+    version: 1,
+  };
+  const series = {
+    ...base,
+    id: 'weekly',
+    repeat: 'weekly',
+    weekdays: [3],
+    completed: ['2026-12-23', '2026-12-30'],
+  };
+  const event = {
+    ...base,
+    id: 'event',
+    kind: 'event',
+    start: '2026-12-24T08:01:00.000Z',
+    end: '2026-12-24T09:00:00.000Z',
+  };
+  const records = [event, series, { ...base, id: 'old', kind: 'event' }, { ...base, id: 'once' }];
+  const get = (view, page = '1') =>
+    calendarPage(records, { view, page, limit: '1', zone: 'Asia/Manila' }, now);
+  assert.equal(get('events').items[0].id, 'event');
+  assert.equal(get('past').items[0].id, 'old');
+  assert.equal(get('reminders').total, 2);
+  assert.equal(get('reminders', '2').items[0].start, '2027-01-06T08:00:00.000Z');
+  assert(get('reminders', '2').alerts.some((a) => a.id === 'event'));
+  assert.equal(get('completed').total, 2);
+  assert.equal(get('completed', '2').items[0].series.start, base.start);
+  assert.equal(get('completed').items[0].done, true);
+  assert.equal(get('recurring').total, 1);
+  assert.throws(() => calendarPage(records, { view: 'events', zone: 'bogus' }, now), { status: 400 });
+  const monthly = { ...base, id: 'monthly', repeat: 'monthly', start: '2026-01-31T08:00:00.000Z' };
+  assert.equal(
+    calendarPage([monthly], { view: 'reminders', zone: 'UTC' }, Date.parse('2026-02-04')).items[0].start,
+    '2026-02-28T08:00:00.000Z',
+  );
+});
+
+test('batch deletion validates input and rolls back incomplete selections', async () => {
+  const { plainToInstance } = require('class-transformer');
+  const { validate } = require('class-validator');
+  const { DeleteItemsDto, DeleteEntriesDto } = require('../dist/common/batch-delete');
+  const { VaultRepository } = require('../dist/modules/vault/vault.repository');
+  const ids = [require('node:crypto').randomUUID(), require('node:crypto').randomUUID()];
+  const ref = { id: ids[0], version: 1 };
+  for (const items of [[], [ref, ref], [null], [{ id: ref.id }], [{ ...ref, version: 0 }]]) {
+    assert((await validate(plainToInstance(DeleteItemsDto, { items }))).length);
+  }
+  for (const values of [
+    [],
+    ['bad'],
+    [ref.id, ref.id],
+    Array.from({ length: 101 }, () => require('node:crypto').randomUUID()),
+  ]) {
+    assert((await validate(plainToInstance(DeleteEntriesDto, { ids: values }))).length);
+  }
+  let count = 1;
+  const repo = new VaultRepository({
+    $transaction: (run) =>
+      run({
+        entry: {
+          deleteMany: async ({ where }) => {
+            assert.deepEqual(where, { userId: 'owner', id: { in: ids } });
+            return { count };
+          },
+        },
+      }),
+  });
+  await assert.rejects(repo.removeBatch('owner', ids), /Selection changed/);
+  count = 2;
+  assert.deepEqual(await repo.removeBatch('owner', ids), { count });
+});
+
+test('protected or stale notes prevent batch deletion before any writes', async () => {
+  const encryption = app.get(EncryptionService);
+  const items = [
+    { id: 'first', version: 1 },
+    { id: 'second', version: 2 },
+  ];
+  const row = (ref, data) => ({
+    ...ref,
+    updatedAt: new Date(),
+    content: encryption.encrypt(JSON.stringify(data)),
+  });
+  const rows = [row(items[0], { title: 'Sample', body: '' })];
+  let writes = 0;
+  const service = new NotesService(
+    {
+      selected: async () => rows,
+      removeBatch: async () => {
+        writes++;
+      },
+    },
+    {},
+    encryption,
+  );
+  await assert.rejects(service.removeBatch('owner', items), /Selection changed/);
+  for (const protection of [{ grant: 'test' }, { sealed: 'test' }]) {
+    rows[1] = row(items[1], protection);
+    await assert.rejects(service.removeBatch('owner', items), /protected notes/);
+  }
+  assert.equal(writes, 0);
+});
+
+test('all-day alerts use the selected local time for monthly push and calendar pages', async () => {
+  const { dueAlert } = require('../dist/modules/push/due');
+  const { calendarPage } = require('../dist/modules/calendar/calendar-page');
+  const { CalendarDto } = require('../dist/modules/calendar/calendar.dto');
+  const { validate } = require('class-validator');
+  const zone = 'Asia/Manila';
+  const item = {
+    id: 'sample',
+    version: 1,
+    title: 'Example',
+    details: '',
+    kind: 'reminder',
+    done: false,
+    start: '2027-01-16',
+    end: '2027-01-16',
+    allDay: true,
+    alertTime: '18:35',
+    alertMinutes: 0,
+    repeat: 'monthly',
+  };
+  const at = Date.parse('2027-02-16T10:35:00Z');
+  assert.equal(dueAlert(item, zone, at - 1), undefined);
+  assert.equal(dueAlert(item, zone, at).at, at);
+  assert.equal(dueAlert({ ...item, alertMinutes: 15 }, zone, at - 900000).at, at - 900000);
+  assert.equal(
+    dueAlert({ ...item, alertTime: '00:00' }, zone, Date.parse('2027-02-15T16:00Z')).at,
+    Date.parse('2027-02-15T16:00Z'),
+  );
+  assert.equal(dueAlert({ ...item, alertMinutes: -1 }, zone, at), undefined);
+  const page = calendarPage([item], { zone, view: 'reminders' }, at);
+  assert.equal(page.items[0].start, '2027-02-16');
+  assert.equal(page.alerts[0].alertTime, '18:35');
+  for (const alertTime of ['24:00', '08:60', 'bad', null]) {
+    const errors = await validate(Object.assign(new CalendarDto(), item, { alertTime }));
+    assert(errors.some((e) => e.property === 'alertTime'));
+  }
 });

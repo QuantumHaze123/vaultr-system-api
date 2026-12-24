@@ -1,9 +1,11 @@
+import { DeleteEntriesDto } from '../../common/batch-delete';
 import { Throttle } from '@nestjs/throttler';
 import {
   Controller,
   UnauthorizedException,
   Body,
   Param,
+  Query,
   Get,
   Post,
   Patch,
@@ -16,6 +18,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { SessionClaims } from '../../common/interfaces/session-claims';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { EntryDto, UpdateDto } from './dto/credential.dto';
+import { ListDto } from './dto/list.dto';
 import { VaultService } from './vault.service';
 import { PasskeysService } from '../auth/passkeys.service';
 import { IsOptional, IsObject, IsString, IsUUID, MinLength } from 'class-validator';
@@ -56,8 +59,28 @@ export class VaultController {
   }
   @Header('Cache-Control', 'private, no-store')
   @Get()
-  list(@CurrentUser() user: SessionClaims) {
-    return this.service.list(user.sub);
+  list(@CurrentUser() user: SessionClaims, @Query() query: ListDto) {
+    return this.service.list(user.sub, query);
+  }
+
+  // Keep typed account names and category labels out of the browser URL and access logs.
+  @Header('Cache-Control', 'private, no-store')
+  @Post('search')
+  @HttpCode(200)
+  search(@CurrentUser() user: SessionClaims, @Body() query: ListDto) {
+    return this.service.list(user.sub, query);
+  }
+
+  @Header('Cache-Control', 'private, no-store')
+  @Get('summary')
+  summary(@CurrentUser() user: SessionClaims) {
+    return this.service.summary(user.sub);
+  }
+
+  @Header('Cache-Control', 'private, no-store')
+  @Get('emails')
+  emails(@CurrentUser() user: SessionClaims) {
+    return this.service.emails(user.sub);
   }
   @Post() create(@CurrentUser() user: SessionClaims, @Body() input: EntryDto) {
     return this.service.create(user.sub, input);
@@ -68,6 +91,10 @@ export class VaultController {
     @Body() input: UpdateDto,
   ) {
     return this.service.update(user.sub, id, input);
+  }
+  @Post('batch-delete')
+  removeBatch(@CurrentUser() user: SessionClaims, @Body() input: DeleteEntriesDto) {
+    return this.service.removeBatch(user.sub, input.ids);
   }
   @Delete(':id') remove(@CurrentUser() user: SessionClaims, @Param('id') id: string) {
     return this.service.remove(user.sub, id);

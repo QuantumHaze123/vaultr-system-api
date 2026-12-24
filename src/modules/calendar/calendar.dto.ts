@@ -1,5 +1,6 @@
 import {
   IsArray,
+  IsObject,
   ArrayMinSize,
   ArrayMaxSize,
   ArrayUnique,
@@ -21,7 +22,13 @@ export class CalendarDto {
   @IsString() @MaxLength(24) start!: string;
   @IsString() @MaxLength(24) end!: string;
   @IsIn([-1, 0, 5, 10, 15, 30, 60, 1440]) alertMinutes!: number;
+  @ValidateIf((_, value) => value !== undefined)
+  @Matches(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
+  alertTime?: string;
   @IsBoolean() done!: boolean;
+  @ValidateIf((_, value) => value !== undefined)
+  @IsObject()
+  snoozes?: Record<string, number>;
   @ValidateIf((_, v) => v !== undefined)
   @IsIn(['daily', 'weekly', 'monthly', 'yearly'])
   repeat?: 'daily' | 'weekly' | 'monthly' | 'yearly';

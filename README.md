@@ -36,3 +36,23 @@ Use the matching Vault-R web gateway. Nest listens on 127.0.0.1 and rejects brow
 Access tokens last 15 minutes. Active sessions may renew for up to 24 hours. Logout invalidates the session and its renewals. The session registry is held in one process, so restarts require a fresh login. Multiple API workers would require a shared session registry and rate limiter.
 
 Saved passwords are recoverable by the API. Protect the encryption key separately from database backups. Never log request bodies, tokens or decrypted entries.
+
+## Background calendar notifications
+
+Run `npm run push:keys` once in the API directory after installing dependencies. Back up the private .vault-push.key securely and keep it stable across restarts. For a deployment, mount this file in the API working directory and set VAPID_SUBJECT to a monitored mailto: address. The local development default is mailto:admin@localhost. Apply the browser_push migration with `npm run db:deploy` and regenerate Prisma with `npm run db:generate`.
+
+On localhost or HTTPS, use **Settings → Notifications → All notifications**. This switch controls calendar popups, the bell and browser alerts for the current account in this browser. Turning it off also stops snoozed notifications and unlinks the browser. Closing a tab or locking leaves background alerts enabled. Signing out pauses alerts until the same account signs back in. Unlinking removes that device’s delivery history.
+
+Keep the API running with database and outbound HTTPS access. Nest checks every 30 seconds with a five-minute catch-up window for scheduler outages. After submission, the push service can retain scheduled alerts for up to 24 hours while the browser is offline. Test notifications expire after five minutes. Times follow the device timezone captured at enrollment. Re-enroll after changing time zones. Encrypted pushes include the alert type, time, opaque occurrence identifier and, for reminders, the title. Reminder titles can appear on the lock screen. Event titles and details remain private. The bell shows the last 30 accepted deliveries, with records purged after 30 days. Provider acceptance cannot guarantee display on a sleeping or muted device.
+
+## Credential pagination
+
+`GET /vault?page=1&limit=10` returns `{ items, page, limit, total, totalPages }`. Pages start at 1. The limit defaults to 10 and accepts 1 through 100. An out-of-range page resolves to the last available page. Empty results have page 1 and zero total pages.
+
+Optional filters include `view` (all, passwords, favorites), `category`, `reused` (true or false), `order` (default, asc, desc), and `search`. Use `POST /vault/search` with the same parameters as JSON strings to keep search terms out of URLs. Searching encrypted usernames requires scanning the scoped usernames on the server. Normal page reads decrypt only the returned usernames. `GET /vault/summary` returns account totals and `GET /vault/emails` supplies saved email suggestions.
+
+## Notes and calendar pagination
+
+`GET /notes?page=1&limit=10` uses the same page format and size limits as credentials. Send private searches to `POST /notes/search` with string fields `search`, `page` and `limit`. Search reads encrypted notes in batches of up to 100 and skips protected bodies.
+
+`GET /calendar/list?view=events&zone=Asia%2FManila&page=1&limit=10` accepts views `events`, `past`, `reminders`, `recurring` and `completed`. Calendar metadata is encrypted, so the server decrypts the user's calendar before computing occurrences, sorting and paging. The separate `alerts` array includes recent and imminent alerts across pages for the notification bell and snooze controls. The calendar grid and dashboard continue using `GET /calendar`.
