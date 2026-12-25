@@ -15,6 +15,12 @@ export class VaultService {
   ) {}
   private signInData(userId: string, input: SignInDto, existing?: { signInMethod: string }) {
     const signInMethod = input.signInMethod ?? existing?.signInMethod ?? 'password';
+    if (signInMethod === 'mpin') {
+      if (input.password === undefined && existing?.signInMethod === 'mpin') return { signInMethod };
+      if (typeof input.password !== 'string' || !/^[0-9]{4,12}$/.test(input.password))
+        throw new BadRequestException('Enter an MPIN of 4 to 12 digits.');
+      return { signInMethod, passwordCipher: this.encryption.encrypt(input.password), reuseTag: null };
+    }
     if (signInMethod !== 'password') {
       if (input.password !== undefined)
         throw new BadRequestException('Omit the password for provider sign-in.');
@@ -42,7 +48,7 @@ export class VaultService {
       this.entries.reused(userId),
     ]);
     const categories = new Map<string, number>();
-    const methods: Record<string, number> = { password: 0, google: 0, github: 0 };
+    const methods: Record<string, number> = { password: 0, mpin: 0, google: 0, github: 0 };
     let total = 0,
       favorites = 0;
     for (const group of groups) {
@@ -104,7 +110,7 @@ export class VaultService {
       title: r.title,
       username: this.encryption.decrypt(r.username),
       signInMethod: r.signInMethod,
-      hasPassword: r.signInMethod === 'password',
+      hasPassword: r.signInMethod === 'password' || r.signInMethod === 'mpin',
       reused: !!r.reuseTag && tags.has(r.reuseTag),
       url: r.url,
       category: r.category,

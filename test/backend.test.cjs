@@ -150,7 +150,7 @@ test('legacy encrypted records and provider sign-in', async () => {
     {
       create: (data) => rows.push({ ...data, id: String(rows.length) }),
       password: (userId, id) =>
-        rows.find((r) => r.userId === userId && r.id === id && r.signInMethod === 'password'),
+        rows.find((r) => r.userId === userId && r.id === id && ['password', 'mpin'].includes(r.signInMethod)),
       find: (userId, id) => rows.find((r) => r.userId === userId && r.id === id),
       update: (userId, id, data) =>
         Object.assign(
@@ -209,6 +209,22 @@ test('legacy encrypted records and provider sign-in', async () => {
   await vault.update('a', '0', { password: 'replacement' });
   assert.equal((await vault.list('a')).items[0].reused, false);
   assert.deepEqual(await vault.password('a', '0'), { password: 'replacement' });
+  for (const password of [undefined, '', '123', '1234a', '1234567890123', 1234]) {
+    await assert.rejects(vault.create('a', { ...input, signInMethod: 'mpin', password }), { status: 400 });
+  }
+  await assert.rejects(vault.update('a', '0', { signInMethod: 'mpin' }), { status: 400 });
+  await vault.update('a', '0', { signInMethod: 'mpin', password: '0012' });
+  assert.notEqual(rows[0].passwordCipher, '0012');
+  assert.equal(rows[0].reuseTag, null);
+  await vault.update('a', '0', { signInMethod: 'mpin', title: 'Bank' });
+  assert.deepEqual(await vault.password('a', '0'), { password: '0012' });
+  await assert.rejects(vault.password('b', '0'), { status: 404 });
+  await assert.rejects(vault.update('a', '0', { password: 'abcd' }), { status: 400 });
+  await assert.rejects(vault.update('a', '0', { signInMethod: 'password' }), { status: 400 });
+  const pin = (await vault.list('a')).items[0];
+  assert.equal(pin.signInMethod, 'mpin');
+  assert.equal(pin.hasPassword, true);
+  assert.ok(!('passwordCipher' in pin) && !('password' in pin));
   await vault.update('a', '0', { signInMethod: 'google' });
   assert.equal(rows[0].passwordCipher, null);
   assert.equal(rows[0].reuseTag, null);

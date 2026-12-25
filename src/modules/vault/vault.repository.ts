@@ -50,7 +50,7 @@ export class VaultRepository {
   }
   password(userId: string, id: string) {
     return this.db.entry.findFirst({
-      where: { userId, id, signInMethod: 'password' },
+      where: { userId, id, signInMethod: { in: ['password', 'mpin'] } },
       select: { passwordCipher: true },
     });
   }
