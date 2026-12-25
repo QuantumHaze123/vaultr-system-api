@@ -5,6 +5,7 @@ if (!secret || secret.length < 32 || !encryptionKey || !/^[0-9a-fA-F]{64}$/.test
     'Set JWT_SECRET (32+ characters) and ENCRYPTION_KEY (64 hex characters) in environment',
   );
 export const config = {
+  ownerId: process.env.VAULT_OWNER_ID?.trim().toLowerCase(),
   jwtSecret: secret,
   encryptionKey: Buffer.from(encryptionKey, 'hex'),
   host: process.env.API_HOST || '127.0.0.1',

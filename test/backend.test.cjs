@@ -48,7 +48,6 @@ test('public routes and JWT guard coverage', () => {
             'POST /auth/passkeys/login',
             'POST /auth/passkeys/login/options',
             'POST /auth/login',
-            'POST /auth/register',
           ].includes(route),
           route,
         );
@@ -61,6 +60,7 @@ test('public routes and JWT guard coverage', () => {
     [
       'POST /auth/login',
       'POST /auth/register',
+      'GET /auth/registration',
       'POST /auth/renew',
       'POST /auth/logout',
       'POST /auth/passkeys/login',
@@ -928,5 +928,31 @@ test('all-day alerts use the selected local time for monthly push and calendar p
   for (const alertTime of ['24:00', '08:60', 'bad', null]) {
     const errors = await validate(Object.assign(new CalendarDto(), item, { alertTime }));
     assert(errors.some((e) => e.property === 'alertTime'));
+  }
+});
+
+test('owner-only registration fails closed and preserves the current session', async () => {
+  const { config } = require('../dist/config/app.config');
+  const previous = config.ownerId;
+  const created = [];
+  const service = new AuthService(
+    {},
+    {},
+    {
+      exists: async () => false,
+      register: async (email) => created.push(email),
+    },
+  );
+  const input = { email: 'Example@example.org', password: 'dummy password' };
+  try {
+    config.ownerId = '';
+    await assert.rejects(service.register('owner', input), { status: 403 });
+    config.ownerId = 'owner';
+    await assert.rejects(service.register('other', input), { status: 403 });
+    assert.equal(created.length, 0);
+    assert.deepEqual(await service.register('owner', input), { created: true });
+    assert.deepEqual(created, ['example@example.org']);
+  } finally {
+    config.ownerId = previous;
   }
 });

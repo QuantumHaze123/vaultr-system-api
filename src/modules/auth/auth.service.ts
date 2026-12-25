@@ -1,5 +1,10 @@
 import { SessionsService } from './sessions.service';
-import { Injectable, BadRequestException, UnauthorizedException } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { config } from '../../config/app.config';
 import { UsersService } from '../users/users.service';
@@ -35,11 +40,15 @@ export class AuthService {
     return { accessToken };
   }
 
-  async register(b: AuthDto) {
+  canRegister(userId: string) {
+    return !!config.ownerId && userId === config.ownerId;
+  }
+  async register(userId: string, b: AuthDto) {
+    if (!this.canRegister(userId)) throw new ForbiddenException('Registration is restricted.');
     const email = b.email.toLowerCase().trim();
     if (await this.users.exists(email)) throw new BadRequestException('Account already exists');
-    const user = await this.users.register(email, b.password);
-    return { accessToken: await this.sessions.issue(user.id, email) };
+    await this.users.register(email, b.password);
+    return { created: true };
   }
   async login(b: AuthDto) {
     const user = await this.users.authenticate(b.email.toLowerCase().trim(), b.password);
