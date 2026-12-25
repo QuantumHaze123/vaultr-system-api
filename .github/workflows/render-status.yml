@@ -1,0 +1,50 @@
+name: Render deployment
+"on":
+  push:
+    branches: [main]
+
+permissions: {}
+concurrency:
+  group: render-production-status
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify live API on Render
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Wait for Render auto-deploy
+        shell: bash
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RENDER_API_KEY" ]]; then
+            echo "::error::Set the RENDER_API_KEY Actions secret."
+            exit 1
+          fi
+          url='https://api.render.com/v1/services/srv-dcmtf52vcj2c73bpiaf0/deploys?limit=20'
+          file="$RUNNER_TEMP/deploys.json"
+          deadline=$((SECONDS + 780))
+          while (( SECONDS < deadline )); do
+            code=$(curl -sS --max-time 15 -o "$file" -w '%{http_code}' \
+              -H "Authorization: Bearer $RENDER_API_KEY" -H 'Accept: application/json' "$url") || code=000
+            case "$code" in
+              200)
+                status=$(jq -r --arg sha "$GITHUB_SHA" \
+                  '[.[] | (.deploy // .) | select(.commit.id == $sha) | .status][0] // "waiting"' "$file")
+                echo "$GITHUB_SHA — $status"
+                case "$status" in
+                  live) exit 0 ;;
+                  *_failed|canceled|deactivated)
+                    echo "::error::Render reported $status for $GITHUB_SHA"
+                    exit 1 ;;
+                esac ;;
+              000|429|5??) echo "Render API unavailable ($code), retrying" ;;
+              *) echo "::error::Render API returned HTTP $code"; exit 1 ;;
+            esac
+            sleep 15
+          done
+          echo "::error::Could not confirm a live deploy for $GITHUB_SHA within 13 minutes."
+          exit 1
