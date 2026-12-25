@@ -9,8 +9,8 @@ import {
 } from 'class-validator';
 export class SignInDto {
   @ValidateIf((_, value) => value !== undefined)
-  @IsIn(['password', 'google', 'github'])
-  signInMethod?: 'password' | 'google' | 'github';
+  @IsIn(['password', 'mpin', 'google', 'github'])
+  signInMethod?: 'password' | 'mpin' | 'google' | 'github';
 
   @ValidateIf((_, value) => value !== undefined)
   @IsString()
