@@ -14,13 +14,17 @@ The migration creates an empty vaultr schema with row-level security enabled. Ke
 
 Development starter only. Do not store real credentials until security hardening and review.
 
+## Owner-only registration
+
+Set `VAULT_OWNER_ID` in the API environment to the UUID of your existing account in `vaultr.users.id`. Restart the API, sign in as that account and open `/owner/register` in the web app. Leave the setting empty to disable account creation. This is a server setting and must never be taken from a client request. An empty database needs an owner provisioned separately.
+
 ## Backend structure
 
 The application starts in `src/main.ts`. The root module wires up feature modules and the global rate limiter. Controllers handle requests, services implement application rules, and repositories scope Prisma queries to the signed-in user.
 
 | Feature | Routes |
 | --- | --- |
-| Auth | POST /auth/register, /auth/login, /auth/renew |
+| Auth | POST /auth/login, /auth/renew, owner-only POST /auth/register, authenticated GET /auth/registration |
 | Categories | GET and POST /vault/categories |
 | Vault | GET and POST /vault, PATCH and DELETE /vault/:id |
 | Notes | GET and POST /notes, PATCH and DELETE /notes/:id, POST /notes/:id/unlock |
